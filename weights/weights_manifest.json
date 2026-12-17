@@ -1,0 +1,31 @@
+{
+  "files": [
+    {
+      "file": "swin_tiny_patch4_window7_224.pth",
+      "url": "https://github.com/SwinTransformer/storage/releases/download/v1.0.0/swin_tiny_patch4_window7_224.pth",
+      "bytes": 114342173,
+      "sha256": "9f71c168d837d1b99dd1dc29e14990a7a9e8bdc5f673d46b04fe36fe15590ad3",
+      "loading": {
+        "n_checkpoint": 190,
+        "n_loaded": 217,
+        "n_loaded_encoder": 130,
+        "n_loaded_decoder": 87,
+        "n_shape_mismatch": 0,
+        "n_model_keys_not_loaded": 21
+      }
+    },
+    {
+      "file": "resnet50-0676ba61.pth",
+      "url": "https://download.pytorch.org/models/resnet50-0676ba61.pth",
+      "bytes": 102530333,
+      "sha256": "0676ba61b6795bbe1773cffd859882e5e297624d384b6993f7c9e683e722fb8a",
+      "loading": {
+        "n_checkpoint": 267,
+        "n_loaded": 265,
+        "n_bn_counters_not_in_file": 53
+      }
+    }
+  ],
+  "problems": [],
+  "result": "PASS"
+}
