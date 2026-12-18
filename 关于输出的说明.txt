@@ -1,0 +1,129 @@
+# 模型输出、logits 和 sigmoid 的关系
+
+## 1. 分割模型输出什么？
+
+这是一个二分类分割任务：每个像素只有背景和肿瘤两种类别。以 U-Net 为例，模型使用一个输出通道：
+
+```python
+in_channels=1
+num_classes=1
+```
+
+输入和输出的形状为：
+
+```text
+输入：[B, 1, 224, 224]
+输出：[B, 1, 224, 224]
+```
+
+`B` 是批次中的图像数，`1` 是通道数，`224×224` 是图像高和宽。输出通道中的每个值对应一个像素的肿瘤分数。
+
+U-Net 最后通过一个 `1×1` 卷积输出这个分数：
+
+```python
+return self.out_conv(x)
+```
+
+这个输出叫作 `logits`，尚未经过 sigmoid。它的取值没有限制在 `-1～1` 或 `0～1`，理论上可以是任意实数，例如 `-4.2`、`0`、`1.7` 或 `6.0`。
+
+## 2. 真实标签 `y`
+
+数据集中的真实掩膜是二值标签：背景像素为 `0`，肿瘤像素为 `1`。标签形状与模型输出一致，通常为 `[B, 1, 224, 224]`。读取掩膜时，数据处理代码会把原始标注转换为 0/1。
+
+## 3. sigmoid 把分数转换为概率
+
+sigmoid 函数将任意实数映射到 `0～1`：
+
+```text
+sigmoid(z) = 1 / (1 + exp(-z))
+```
+
+| logit | sigmoid(logit) | 含义 |
+|---:|---:|---|
+| -3 | 约 0.047 | 较低的肿瘤概率 |
+| -1 | 约 0.269 | 较低的肿瘤概率 |
+| 0 | 0.500 | 位于判断分界线上 |
+| 1 | 约 0.731 | 较高的肿瘤概率 |
+| 3 | 约 0.953 | 较高的肿瘤概率 |
+
+
+## 4. 训练时的损失计算
+
+项目在 `s4lib/losses.py` 中计算 BCE 和 Dice loss：
+
+```python
+bce = F.binary_cross_entropy_with_logits(logits, target)
+p = torch.sigmoid(logits)
+```
+
+### BCEWithLogitsLoss
+
+`binary_cross_entropy_with_logits` 专门接收原始 logits。它在损失计算内部以数值稳定的方式处理 sigmoid 和二元交叉熵，因此不需要在调用前手动转换概率。
+
+它不会把模型输出变量 `logits` 永久改成 0～1。
+
+如果使用不带 `with_logits` 的二元交叉熵，才需要先手动写：
+
+```python
+prob = torch.sigmoid(logits)
+bce = F.binary_cross_entropy(prob, target)
+# p = torch.sigmoid(logits) 这行就可以不要了
+```
+
+### Soft Dice
+
+Dice loss 需要连续的 0～1 数值，因此代码显式计算 `p = torch.sigmoid(logits)`，再用 `p` 和 0/1 标签计算重叠度。训练时不把 `p` 用 0.5 阈值变成真假值，因为连续概率可以保留反向传播所需的梯度。
+
+训练过程可以理解为：
+
+```text
+logits（任意实数）
+  ├─ BCEWithLogitsLoss：内部处理 sigmoid 并计算 BCE
+  └─ sigmoid(logits)：得到连续概率，计算 soft Dice
+       ↓
+根据总损失反向传播并更新模型参数
+```
+
+模型学习的是让概率贴近标签：真实肿瘤像素的概率趋近 `1`，背景像素的概率趋近 `0`。因此，肿瘤像素对应的 logit 可以变成较大的正数，背景像素对应的 logit 可以变成较大的负数；logit 本身不需要被限制在 0～1。例如，`logit=3` 对应概率约 `0.953`，`logit=6` 对应概率约 `0.998`。
+
+## 5. 为什么预测时用 `logits > 0`？
+
+验证代码中有：
+
+```python
+p224 = logits > 0
+```
+
+这与下面的写法逐像素完全等价：
+
+```python
+prob = torch.sigmoid(logits)
+p224 = prob > 0.5
+```
+
+原因是 sigmoid 单调递增，并且 `sigmoid(0) = 0.5`：
+
+```text
+logit < 0  ⇔ sigmoid(logit) < 0.5
+logit = 0  ⇔ sigmoid(logit) = 0.5
+logit > 0  ⇔ sigmoid(logit) > 0.5
+```
+
+代码使用严格的 `>`，所以 `logit` 恰好为 `0` 时条件为假，会判为背景。所有 logits 都大于 `0` 时，两种写法仍然结果相同：都会将所有像素判为肿瘤。这表示模型在当前阈值下预测了整张前景图，不会改变两种判断方式等价的事实。
+
+原图尺寸的评价也是先把 logits 插值到 `369×369`，再用相同分界：
+
+```python
+p369 = up > 0
+```
+
+
+```text
+模型输出：logits，范围不受限
+真实标签：y，像素值为 0 或 1
+BCE：BCEWithLogitsLoss 接收 logits，内部处理 sigmoid
+训练 Dice：显式 sigmoid，使用连续概率计算 soft Dice
+预测：logits > 0，等价于 sigmoid(logits) > 0.5
+```
+
+最后问一个问题，你怎么理解，logits的肿瘤像素会无限贴近无穷大，背景会无限贴近无穷小？？
